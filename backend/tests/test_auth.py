@@ -52,3 +52,20 @@ def test_me_accepts_valid_token():
     assert response.status_code == 200
     assert response.json()["id"] == str(user_id)
     assert response.json()["email"] == "test@example.com"
+
+
+def test_me_rejects_unsupported_alg():
+    token = jwt.encode(
+        {
+            "sub": str(uuid4()),
+            "aud": "authenticated",
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
+        },
+        None,
+        algorithm="none",
+    )
+    response = client.get(
+        "/api/v1/me",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 401
