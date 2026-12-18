@@ -30,7 +30,6 @@ def _fig_to_spec(fig: go.Figure) -> dict[str, Any]:
 
 
 def univariate_numeric(df: pd.DataFrame, column: str) -> dict[str, Any]:
-    """Compute summary statistics and a histogram+box Plotly spec."""
     _require_column(df, column)
     if not pd.api.types.is_numeric_dtype(df[column]):
         raise ValueError(f"Column '{column}' must be numeric.")
