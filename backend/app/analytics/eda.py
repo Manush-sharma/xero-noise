@@ -27,3 +27,47 @@ def _fig_to_spec(fig: go.Figure) -> dict[str, Any]:
         font=dict(family="Inter, Arial, sans-serif", size=12),
     )
     return json.loads(fig.to_json())
+
+
+def univariate_numeric(df: pd.DataFrame, column: str) -> dict[str, Any]:
+    _require_column(df, column)
+    if not pd.api.types.is_numeric_dtype(df[column]):
+        raise ValueError(f"Column '{column}' must be numeric.")
+    total_rows = int(len(df))
+    missing_count = int(df[column].isna().sum())
+    clean = df[column].dropna().astype(float)
+    if clean.empty:
+        raise ValueError(f"Column '{column}' contains only missing values.")
+    q25, median, q75 = clean.quantile([0.25, 0.50, 0.75]).tolist()
+    iqr = q75 - q25
+    lower_fence = q25 - 1.5 * iqr
+    upper_fence = q75 + 1.5 * iqr
+    outlier_count = int(((clean < lower_fence) | (clean > upper_fence)).sum())
+    fig = px.histogram(
+        clean.to_frame(name=column),
+        x=column,
+        marginal="box",
+        nbins=min(40, max(10, int(np.sqrt(len(clean))))),
+        title=f"Distribution of {column}",
+        color_discrete_sequence=["#2563EB"],
+    )
+    return {
+        "column": column,
+        "summary": {
+            "count": int(len(clean)),
+            "missing_count": missing_count,
+            "missing_pct": (
+                round((missing_count / total_rows) * 100, 2) if total_rows else 0.0
+            ),
+            "mean": _safe_float(clean.mean()),
+            "std": _safe_float(clean.std(ddof=1)) if len(clean) > 1 else 0.0,
+            "min": _safe_float(clean.min()),
+            "q25": _safe_float(q25),
+            "median": _safe_float(median),
+            "q75": _safe_float(q75),
+            "max": _safe_float(clean.max()),
+            "skewness": _safe_float(clean.skew()) if len(clean) > 2 else 0.0,
+            "iqr_outlier_count": outlier_count,
+        },
+        "plotly_spec": _fig_to_spec(fig),
+    }
