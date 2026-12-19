@@ -71,3 +71,44 @@ def univariate_numeric(df: pd.DataFrame, column: str) -> dict[str, Any]:
         },
         "plotly_spec": _fig_to_spec(fig),
     }
+
+
+def univariate_categorical(
+    df: pd.DataFrame, column: str, top_n: int = 15
+) -> dict[str, Any]:
+    _require_column(df, column)
+    total_rows = int(len(df))
+    if total_rows == 0:
+        raise ValueError("Dataset is empty.")
+    series = df[column].astype("object").where(df[column].notna(), "(Missing)").astype(str)
+    counts = series.value_counts()
+    unique_count = int(len(counts))
+    if len(counts) > top_n:
+        top_counts = counts.iloc[:top_n]
+        other_sum = int(counts.iloc[top_n:].sum())
+        plot_series = pd.concat([top_counts, pd.Series({"Other": other_sum})])
+    else:
+        plot_series = counts
+    chart_df = pd.DataFrame({
+        column: plot_series.index.tolist(),
+        "count": [int(v) for v in plot_series.values],
+    })
+    chart_df["pct"] = (chart_df["count"] / total_rows * 100).round(2)
+    fig = px.bar(
+        chart_df.iloc[::-1],
+        x="count",
+        y=column,
+        orientation="h",
+        text="pct",
+        title=f"Top Categories in {column}",
+        color_discrete_sequence=["#0D9488"],
+    )
+    fig.update_traces(texttemplate="%{text}%", textposition="outside")
+    return {
+        "column": column,
+        "total_rows": total_rows,
+        "unique_count": unique_count,
+        "truncated_to_top_n": unique_count > top_n,
+        "categories": chart_df.to_dict(orient="records"),
+        "plotly_spec": _fig_to_spec(fig),
+    }
