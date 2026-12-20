@@ -112,3 +112,80 @@ def univariate_categorical(
         "categories": chart_df.to_dict(orient="records"),
         "plotly_spec": _fig_to_spec(fig),
     }
+
+
+def bivariate_scatter(
+    df: pd.DataFrame, x_col: str, y_col: str, max_points: int = 5000
+) -> dict[str, Any]:
+    _require_column(df, x_col)
+    _require_column(df, y_col)
+    pair = df[[x_col, y_col]].dropna()
+    if len(pair) < 2:
+        raise ValueError("Need at least 2 non-null pairs for scatter analysis.")
+    total_pairs = int(len(pair))
+    sampled = total_pairs > max_points
+    plot_df = pair.sample(n=max_points, random_state=42) if sampled else pair
+    pearson_r = _safe_float(pair[x_col].corr(pair[y_col], method="pearson"))
+    spearman_rho = _safe_float(pair[x_col].corr(pair[y_col], method="spearman"))
+    fig = px.scatter(
+        plot_df, x=x_col, y=y_col, opacity=0.65,
+        title=f"{y_col} vs. {x_col}",
+        color_discrete_sequence=["#2563EB"],
+    )
+    return {
+        "x": x_col, "y": y_col,
+        "total_pairs": total_pairs,
+        "plotted_points": int(len(plot_df)),
+        "sampled": sampled,
+        "pearson_r": pearson_r,
+        "spearman_rho": spearman_rho,
+        "caveat": "Association does not imply causation.",
+        "plotly_spec": _fig_to_spec(fig),
+    }
+
+
+def bivariate_grouped_box(
+    df: pd.DataFrame, numeric_col: str, group_col: str, max_groups: int = 10
+) -> dict[str, Any]:
+    _require_column(df, numeric_col)
+    _require_column(df, group_col)
+    sub = df[[numeric_col, group_col]].dropna()
+    top_groups = sub[group_col].astype(str).value_counts().head(max_groups).index
+    sub = sub[sub[group_col].astype(str).isin(top_groups)].copy()
+    sub[group_col] = sub[group_col].astype(str)
+    fig = px.box(
+        sub, x=group_col, y=numeric_col,
+        title=f"{numeric_col} by {group_col}",
+        color=group_col,
+    )
+    fig.update_layout(showlegend=False)
+    return {
+        "numeric_col": numeric_col,
+        "group_col": group_col,
+        "groups_shown": top_groups.tolist(),
+        "plotly_spec": _fig_to_spec(fig),
+    }
+
+
+def bivariate_crosstab(
+    df: pd.DataFrame, row_col: str, col_col: str, top_n: int = 10
+) -> dict[str, Any]:
+    _require_column(df, row_col)
+    _require_column(df, col_col)
+    sub = df[[row_col, col_col]].fillna("(Missing)").astype(str)
+    keep_rows = sub[row_col].value_counts().head(top_n).index
+    keep_cols = sub[col_col].value_counts().head(top_n).index
+    sub = sub[sub[row_col].isin(keep_rows) & sub[col_col].isin(keep_cols)]
+    counts = pd.crosstab(sub[row_col], sub[col_col])
+    pcts = pd.crosstab(sub[row_col], sub[col_col], normalize="index").round(4) * 100
+    long_df = counts.reset_index().melt(id_vars=row_col, var_name=col_col, value_name="count")
+    fig = px.bar(
+        long_df, x=row_col, y="count", color=col_col, barmode="stack",
+        title=f"{row_col} vs. {col_col}",
+    )
+    return {
+        "row_col": row_col, "col_col": col_col,
+        "counts": counts.to_dict(),
+        "row_percentages": pcts.to_dict(),
+        "plotly_spec": _fig_to_spec(fig),
+    }
