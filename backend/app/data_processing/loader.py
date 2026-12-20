@@ -6,23 +6,28 @@ from pathlib import Path
 from typing import Any
 import pandas as pd
 
-ALLOWED_EXTENSIONS = {".csv", ".tsv", ".xlsx"} 
-DEFAULT_MAX_BYTES = 25 * 1024 * 1024 #25 MB
-DEFAULT_MAX_ROWS = 200_000 
+ALLOWED_EXTENSIONS = {".csv", ".tsv", ".xlsx"}
+DEFAULT_MAX_BYTES = 25 * 1024 * 1024  # 25 MB
+DEFAULT_MAX_ROWS = 200_000
 DEFAULT_MAX_COLS = 200
 
-CANDIDATE_ENCODINGS = ("utf-8", "utf-16","latin-1","cp1252")
+CANDIDATE_ENCODINGS = ("utf-8", "utf-16", "latin-1", "cp1252")
+
 
 class DatasetValidationError(ValueError):
     """Raised when a dataset fails validation checks."""
 
-def validate_file_bytes(file_bytes: bytes,
-                        max_bytes:int = DEFAULT_MAX_BYTES) -> str:
-    """Validates the size of the uploades"""
+
+def validate_file_bytes(
+    file_bytes: bytes,
+    filename: str,
+    max_bytes: int = DEFAULT_MAX_BYTES,
+) -> str:
+    """Validate upload size, extension, and basic file signature."""
     if not file_bytes:
         raise DatasetValidationError("Uploaded file is empty.")
-    if len(file_bytes)>max_bytes:
-        mb = round(max_bytes/(1024*1024),1)
+    if len(file_bytes) > max_bytes:
+        mb = round(max_bytes / (1024 * 1024), 1)
         raise DatasetValidationError(f"Uploaded file exceeds {mb} MB limit.")
     ext = Path(filename).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
@@ -30,40 +35,49 @@ def validate_file_bytes(file_bytes: bytes,
             f"Unsupported extension '{ext}'. Allowed extensions are {ALLOWED_EXTENSIONS}."
         )
     if ext == ".xlsx":
-    # Modern .xlsx files are ZIP archives starting with PK\x03\x04        
-        if not file_bytes.startswith(b"PK\x03\x04"):            
-            raise DatasetValidationError("Invalid .xlsx file header.")    
-        else:        # CSV/TSV text files must not contain raw binary NUL bytes        
-            if b"\x00" in file_bytes[:8192]:            
-                raise DatasetValidationError("Text dataset contains binary NUL bytes.")    
-            return ext
+        # Modern .xlsx files are ZIP archives starting with PK\x03\x04
+        if not file_bytes.startswith(b"PK\x03\x04"):
+            raise DatasetValidationError("Invalid .xlsx file header.")
+    else:
+        # CSV/TSV text files must not contain raw binary NUL bytes
+        if b"\x00" in file_bytes[:8192]:
+            raise DatasetValidationError("Text dataset contains binary NUL bytes.")
+    return ext
+
+
 def _decode_csv_text(file_bytes: bytes) -> tuple[str, str, list[str]]:
-    """Decode CSV bytes with a fallback encodings and return warnings."""
+    """Decode CSV bytes with fallback encodings and return warnings."""
     warnings: list[str] = []
     for enc in CANDIDATE_ENCODINGS:
+        if enc == "utf-16" and not file_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+            continue
         try:
             text = file_bytes.decode(enc)
             if enc in {"cp1252", "latin-1"}:
                 warnings.append(f"Decoded using fallback encoding '{enc}'.")
-            return text, enc, warnings        
+            return text, enc, warnings
         except UnicodeDecodeError:
             continue
     raise DatasetValidationError("Unable to decode file as UTF-8 or Latin-1.")
-def _detect_delimiter(sample_text: str, ext: str) -> str:    
-    if ext == ".tsv":        
-        return "\t"    
+
+
+def _detect_delimiter(sample_text: str, ext: str) -> str:
+    if ext == ".tsv":
+        return "\t"
     try:
         dialect = csv.Sniffer().sniff(sample_text[:4096], delimiters=",;\t|")
         return dialect.delimiter
     except csv.Error:
         return ","
+
+
 def infer_logical_type(series: pd.Series) -> str:
     """Infer a XeroNoise logical type for a column."""
     if pd.api.types.is_bool_dtype(series):
         return "boolean"
     if pd.api.types.is_integer_dtype(series):
         non_null = series.dropna()
-        if len(non_null) >= 20 and non_null.nunique() == len(non_null):           
+        if len(non_null) >= 20 and non_null.nunique() == len(non_null):
             return "identifier"
         return "integer"
     if pd.api.types.is_float_dtype(series):
@@ -74,18 +88,19 @@ def infer_logical_type(series: pd.Series) -> str:
     if non_null.empty:
         return "string"
     # Check if text column actually stores booleans or dates
-    lowered = set(non_null.str.lower().unique())    
+    lowered = set(non_null.str.lower().unique())
     if lowered.issubset({"true", "false", "yes", "no", "0", "1"}) and len(lowered) <= 2:
         return "boolean"
-    parsed_dates = pd.to_datetime(non_null.head(100), errors="coerce", format="mixed")    
+    parsed_dates = pd.to_datetime(non_null.head(100), errors="coerce", format="mixed")
     if parsed_dates.notna().mean() >= 0.85:
         return "datetime"
     n_unique = non_null.nunique()
     if len(non_null) >= 20 and n_unique == len(non_null):
         return "identifier"
-    if n_unique <=30 or (n_unique / max(len(non_null),1))<=0.25:
+    if n_unique <= 30 or (n_unique / max(len(non_null), 1)) <= 0.25:
         return "categorical"
     return "string"
+
 
 def _df_preview_rows(df: pd.DataFrame, n: int = 20) -> list[dict[str, Any]]:
     """Convert top n rows into JSON-safe Python dicts (NaN/NaT -> None)."""
