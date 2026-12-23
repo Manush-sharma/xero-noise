@@ -5,3 +5,7 @@ pytest
 httpx
 supabase
 pyjwt[crypto]
+pandas
+numpy
+openpyxl
+plotly

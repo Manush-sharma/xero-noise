@@ -2,12 +2,21 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import jwt
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.main import app
 
 client = TestClient(app)
+
+# HS256 requires at least 32 bytes (RFC 7518 Section 3.2) to avoid weak-key warnings.
+TEST_JWT_SECRET = "test-only-hs256-secret-key-at-least-32-bytes"
+
+
+@pytest.fixture(autouse=True)
+def _use_test_jwt_secret(monkeypatch):
+    monkeypatch.setattr(settings, "supabase_jwt_secret", TEST_JWT_SECRET)
 
 
 def _make_token(sub: str, exp_delta: timedelta, email: str = "test@example.com") -> str:
@@ -17,7 +26,7 @@ def _make_token(sub: str, exp_delta: timedelta, email: str = "test@example.com")
         "aud": "authenticated",
         "exp": datetime.now(timezone.utc) + exp_delta,
     }
-    return jwt.encode(payload, settings.supabase_jwt_secret, algorithm="HS256")
+    return jwt.encode(payload, TEST_JWT_SECRET, algorithm="HS256")
 
 
 def test_me_requires_token():
